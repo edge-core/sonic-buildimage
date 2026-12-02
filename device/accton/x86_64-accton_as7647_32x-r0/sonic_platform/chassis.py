@@ -221,27 +221,29 @@ class Chassis(ChassisBase):
 
     def get_change_event(self, timeout=0):
         """
+        Args:
+            timeout: Timeout in milliseconds. If timeout == 0, block until
+                a change is detected.
+
         Returns:
             Change events
         """
-        # SFP events
-        sfp_dict = {}
         if not self.sfp_module_initialized:
             self.__initialize_sfp()
 
-        for index in range(0, PORT_END):
-            sfp_event = self._sfp_list[index].get_transceiver_change_event(2000)
-            if sfp_event is not None:
-                sfp_dict[index+1] = sfp_event
-
-        if timeout == 0:
-            sleep_sec = 0.5
-        else:
-            sleep_sec = timeout / float(1000)
-
-        time.sleep(sleep_sec)
-
-        return True, {'sfp': sfp_dict}
+        poll_interval = 1
+        end = time.monotonic() + (timeout / 1000.0) if timeout > 0 else None
+        while True:
+            sfp_dict = {}
+            for index in range(PORT_END):
+                ev = self._sfp_list[index].get_transceiver_change_event()
+                if ev is not None:
+                    sfp_dict[index + 1] = ev
+            if sfp_dict:
+                return True, {'sfp': sfp_dict}
+            if end is not None and time.monotonic() >= end:
+                return True, {'sfp': {}}
+            time.sleep(poll_interval)
 
     def is_replaceable(self):
         """
