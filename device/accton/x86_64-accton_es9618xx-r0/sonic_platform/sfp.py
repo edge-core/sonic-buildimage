@@ -13,6 +13,7 @@ import subprocess
 from ctypes import create_string_buffer
 
 try:
+    from .thermal import SfpThermal
     from sonic_py_common import logger
     from sonic_platform_base.sonic_xcvr.sfp_optoe_base import SfpOptoeBase
     from sonic_platform_base.sonic_sfp.sfputilhelper import SfpUtilHelper
@@ -20,8 +21,7 @@ try:
 except ImportError as e:
     raise ImportError(str(e) + "- required module not found")
 
-SYSLOG_IDENTIFIER = "sfp"
-logger = logger.Logger(SYSLOG_IDENTIFIER)
+logger = logger.Logger()
 logger.set_min_log_priority_debug()
 logger.log_debug("Load {} module".format(__name__))
 
@@ -34,6 +34,22 @@ SYSFS_RESET_ENABLE = 1
 
 SYSFS_LPM_MODE_DISABLE = 0
 SYSFS_LPM_MODE_ENABLE = 1
+
+XCVR_TYPE_OFFSET = 0
+XCVR_TYPE_WIDTH = 1
+
+SFP_TYPE = 'SFP'
+OSFP_TYPE = 'OSFP'
+QSFP_TYPE = 'QSFP'
+
+QSFP_TYPE_CODE_LIST = [
+    '0d', # QSFP+ or later with SFF-8636
+    '11', # QSFP28 or later with SFF-8636
+    '1e', # QSFP+ or later with CMIS
+]
+OSFP_TYPE_CODE_LIST = [
+    '19' # OSFP 8X Pluggable Transceiver
+]
 
 class Sfp(SfpOptoeBase):
     """Platform-specific Sfp class"""
@@ -89,6 +105,26 @@ class Sfp(SfpOptoeBase):
         self.present_path = "{}{}{}{}".format(self.CPLD_I2C_PATH, self._cpld_mapping[0], '/module_present_', self._port_num)
         self.lpmode_path = "{}{}{}{}".format(self.CPLD_I2C_PATH, self._cpld_mapping[0], '/module_lpmode_', self._port_num)
 
+        self._sfp_type = None
+        self._thermal_list.append(SfpThermal(self))
+
+    @property
+    def sfp_type(self):
+        if self._sfp_type is None:
+            self._sfp_type = self._detect_sfp_type()
+
+        return self._sfp_type
+
+    def _detect_sfp_type(self):
+        sfp_type_raw = self.read_eeprom(XCVR_TYPE_OFFSET, XCVR_TYPE_WIDTH)
+        sfp_type = SFP_TYPE
+        if sfp_type_raw:
+            sfp_type_code = [f'{x:02x}' for x in sfp_type_raw][0]
+            if sfp_type_code in QSFP_TYPE_CODE_LIST:
+                sfp_type = QSFP_TYPE
+            elif sfp_type_code in OSFP_TYPE_CODE_LIST:
+                sfp_type = OSFP_TYPE
+        return sfp_type
 
     def __is_host(self):
         try:
@@ -111,6 +147,10 @@ class Sfp(SfpOptoeBase):
 
     def get_eeprom_path(self):
         return self.eeprom_path
+
+
+    def get_id(self):
+       return self._index
 
 
     def get_name(self):
@@ -291,3 +331,10 @@ class Sfp(SfpOptoeBase):
             error_description = self.SFP_STATUS_OK
 
         return error_description
+
+    def get_temperature(self):
+        bulkStatus = self.get_transceiver_bulk_status()
+        temp = bulkStatus["temperature"] if bulkStatus else 0.0
+        if isinstance(temp, float):
+            temp = round(temp, 1)
+        return temp
