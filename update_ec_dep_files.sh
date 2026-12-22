@@ -120,7 +120,7 @@ cp -f $SONIC_BASE/sonic-buildimage/device/accton/x86_64-accton_as9817_32o-r0/Acc
 
 rm -rf $SONIC_BASE/sonic-buildimage/platform/broadcom/saibcm-modules/ 
 rm -f $SONIC_BASE/sonic-buildimage/target/debs/bullseye/opennsl-modules_*.deb*
-git clone --recurse-submodules git@gitlab.edge-core.com:root/sdk-build.git -b sai-xgs-kmod-6.5.32 $SONIC_BASE/sonic-buildimage/platform/broadcom/saibcm-modules/
+git clone --recurse-submodules git@gitlab.edge-core.com:root/sdk-build.git -b sai-xgs-kmod-6.5.36 $SONIC_BASE/sonic-buildimage/platform/broadcom/saibcm-modules/
 cp -f $SONIC_BASE/sonic-buildimage/platform/broadcom/sai-modules-ec.dep $SONIC_BASE/sonic-buildimage/platform/broadcom/sai-modules.dep
 cp -f $SONIC_BASE/sonic-buildimage/platform/broadcom/sai-modules-ec.mk $SONIC_BASE/sonic-buildimage/platform/broadcom/sai-modules.mk
 
