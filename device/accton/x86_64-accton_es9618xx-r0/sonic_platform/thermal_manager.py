@@ -16,6 +16,11 @@ class ThermalManager(ThermalManagerBase):
     # Override default thermal control interval
     _interval = TC_INTERVAL_SEC
 
+    # Set by init_thermal_algorithm(). Default to None, so that run_policy()
+    # and deinitialize() still work if thermalctld fails before calling it.
+    _chassis = None
+    fan_watchdog = None
+
     @classmethod
     def initialize(cls):
         """
