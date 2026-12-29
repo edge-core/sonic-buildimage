@@ -9,8 +9,7 @@
 
 try:
     from sonic_platform_base.fan_drawer_base import FanDrawerBase
-    from sonic_platform.fan import Fan
-    from sonic_platform import platform
+    from sonic_platform.fan import Fan, CPLD_I2C_PATH
     from .helper import APIHelper
 except ImportError as e:
     raise ImportError(str(e) + "- required module not found")
@@ -26,7 +25,6 @@ class FanDrawer(FanDrawerBase):
         # FanTray is 0-based in platforms
         self._api_helper=APIHelper()
         self.fantrayindex = fantray_index
-        self.status_led_state = self.STATUS_LED_COLOR_OFF
         for i in range(FANS_PER_FANTRAY):
             self._fan_list.append(Fan(fantray_index, i))
 
@@ -51,10 +49,18 @@ class FanDrawer(FanDrawerBase):
         Indicate presence of the device.
         Returns:
             bool: True if it is presented.
+        Notes:
+            Reads the fan drawer presence from the fan CPLD (fanN_present,
+            N = fantrayindex + 1). Both fans in a drawer share this value.
+            Returns False if the value cannot be read.
         """
-        if FANS_PER_FANTRAY == len(self._fan_list):
-            return True
-        else:
+        filename = "{}{}{}".format(CPLD_I2C_PATH, self.fantrayindex + 1, '_present')
+        val = self._api_helper.read_txt_file(filename)
+        if val is None:
+            return False
+        try:
+            return int(val, 10) == 1
+        except ValueError:
             return False
 
     def get_model(self):
@@ -107,23 +113,28 @@ class FanDrawer(FanDrawerBase):
             color: A string representing the color with which to set the
                    fan drawer status LED
         Returns:
-            bool: True if status LED state is set successfully, False if not
+            bool: Always False, since this is not supported
         Notes:
-            The fan drawer LED status is managed in the `fan.py` module, as its
-            output is displayed through the `show platform fan` command.
+            Not supported. The fan drawer LED is controlled by the fan CPLD,
+            so this function does not write it.
         """
-        self.status_led_state = color
-        return True
+        return False
 
     def get_status_led(self):
         """
         Gets the state of the fan drawer LED
 
         Returns:
-            A string, one of the predefined STATUS_LED_COLOR_* strings above
+            A string, one of the predefined STATUS_LED_COLOR_* strings above,
+            or None if the LED state cannot be read
         Notes:
-            The fan drawer LED status is managed in the `fan.py` module, as its
-            output is displayed through the `show platform fan` command.
+            Reads the fan drawer LED state that the fan CPLD is driving.
         """
-        return self.status_led_state
+        filename = "{}{}{}".format(CPLD_I2C_PATH, self.fantrayindex + 1, '_led')
+        key = self._api_helper.read_txt_file(filename)
+        return {
+            "3": self.STATUS_LED_COLOR_OFF,
+            "2": self.STATUS_LED_COLOR_GREEN,
+            "1": self.STATUS_LED_COLOR_RED
+        }.get(key)
 

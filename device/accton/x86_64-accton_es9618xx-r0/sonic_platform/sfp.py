@@ -178,6 +178,33 @@ class Sfp(SfpOptoeBase):
         else:
             return False
 
+    # Number of attempts and the delay between them in get_presence_status()
+    PRESENCE_READ_ATTEMPTS = 3
+    PRESENCE_READ_RETRY_DELAY = 0.05 # seconds
+
+    def get_presence_status(self):
+        """
+        Retrieves the presence of the device, and tells a read failure apart
+        from an absent device. The presence is read up to
+        PRESENCE_READ_ATTEMPTS times.
+        Returns:
+            True if the device is present, False if it is absent, or None if
+            the presence cannot be read
+        Notes:
+            get_presence() returns False on a read failure, the same as an
+            absent device. The thermal control uses this function instead, so
+            that a read failure is not taken as a removal.
+        """
+        for attempt in range(self.PRESENCE_READ_ATTEMPTS):
+            if attempt > 0:
+                time.sleep(self.PRESENCE_READ_RETRY_DELAY)
+            val = self._api_helper.read_txt_file(self.present_path)
+            try:
+                return int(val, 10) == 1
+            except (TypeError, ValueError):
+                pass
+        return None
+
 
     def get_transceiver_change_event(self, timeout=2000):
         """
@@ -333,8 +360,10 @@ class Sfp(SfpOptoeBase):
         return error_description
 
     def get_temperature(self):
-        bulkStatus = self.get_transceiver_bulk_status()
-        temp = bulkStatus["temperature"] if bulkStatus else 0.0
+        temp = None
+        api = SfpOptoeBase.get_xcvr_api(self)
+        if api is not None:
+            temp = api.get_module_temperature()
         if isinstance(temp, float):
             temp = round(temp, 1)
         return temp

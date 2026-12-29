@@ -1,6 +1,9 @@
+import glob
+import os
+
 from sonic_platform_base.sonic_thermal_control.thermal_manager_base import ThermalManagerBase
 from .helper import APIHelper
-from sonic_platform.thermal import logger
+from .thermal import logger
 from .thermal_actions import *
 from .thermal_conditions import *
 from .thermal_infos import *
@@ -15,6 +18,11 @@ class ThermalManager(ThermalManagerBase):
 
     # Override default thermal control interval
     _interval = TC_INTERVAL_SEC
+
+    # Set by init_thermal_algorithm(). Default to None, so that run_policy()
+    # and deinitialize() still work if thermalctld fails before calling it.
+    _chassis = None
+    fan_watchdog = None
 
     @classmethod
     def initialize(cls):
@@ -60,8 +68,18 @@ class ThermalManager(ThermalManagerBase):
             thresh_list = threshs_list[len(threshs_list) - 2].split(':')
             low_thresh = int(thresh_list[LOW_TH_IDX]) * 1000
             high_thresh = int(thresh_list[HIGH_TH_IDX]) * 1000
-            cls._api_helper.write_txt_file(thermal.hwmon_path + "temp1_max", high_thresh)
-            cls._api_helper.write_txt_file(thermal.hwmon_path + "temp1_max_hyst", low_thresh)
+            # hwmon_path ends in a "hwmon*/" glob, since the hwmon index is not
+            # stable. open() does not expand it, so resolve it before writing.
+            hwmon_dirs = glob.glob(thermal.hwmon_path)
+            if not hwmon_dirs:
+                logger.log_error("Failed to align sensors thresholds for {}: no hwmon device at {}".format(
+                    thermal.get_name(), thermal.hwmon_path))
+                continue
+            for attr, value in (("temp1_max", high_thresh), ("temp1_max_hyst", low_thresh)):
+                path = os.path.join(hwmon_dirs[0], attr)
+                if not cls._api_helper.write_txt_file(path, value):
+                    logger.log_error("Failed to align sensors thresholds for {}: cannot write {} to {}".format(
+                        thermal.get_name(), value, path))
 
         # Call the base implementation
         super().init_thermal_algorithm(chassis)
@@ -69,15 +87,22 @@ class ThermalManager(ThermalManagerBase):
     @classmethod
     def run_policy(cls, chassis):
         """
-        Collect thermal information, run each policy, if one policy matches, execute the policy's action.
+        Kick the fan watchdog, run the thermal policies, then update the
+        front panel fan LED.
         :param chassis: The chassis object.
         :return:
         """
         if cls.fan_watchdog:
             cls.fan_watchdog.arm(WD_TIMEOUT)
 
-        # Call the base implementation
-        super().run_policy(chassis)
+        try:
+            super().run_policy(chassis)
+        finally:
+            # thermalctld calls Fan.set_status_led() only when a fan state
+            # changes. Update the front panel fan LED on every run as well,
+            # even if a thermal policy raises an exception, so that it always
+            # follows the current fan state.
+            chassis.update_fan_status_led()
 
     @classmethod
     def deinitialize(cls):
@@ -93,4 +118,5 @@ class ThermalManager(ThermalManagerBase):
         if cls.fan_watchdog:
             cls.fan_watchdog.disarm()
 
-        cls._api_helper.write_txt_file(FAN_LED_MODE, 1) # Enable LED debug mode
+        # Keep the fan CPLD LED in normal mode, so that the fan drawer LEDs
+        # keep following the hardware state after thermalctld stops.

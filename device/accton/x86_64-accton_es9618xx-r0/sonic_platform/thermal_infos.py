@@ -1,6 +1,6 @@
 from sonic_platform_base.sonic_thermal_control.thermal_info_base import ThermalPolicyInfoBase
 from sonic_platform_base.sonic_thermal_control.thermal_json_object import thermal_json_object
-from .thermal import logger
+from .thermal import logger, get_pair_high_threshold, WARNING_TH_PAIR_IDX, CRITICAL_TH_PAIR_IDX
 from enum import Enum
 
 @thermal_json_object('fan_info')
@@ -150,6 +150,15 @@ class ThermalInfo(ThermalPolicyInfoBase):
     # Temperature deviation tolerance in degrees Celsius
     THERMAL_FAULT_SENSOR_TOLERANCE = 15
 
+    # Valid range of an XCVR module temperature in degrees Celsius. A reading
+    # out of this range (for example, 128 C from a bad EEPROM read) is invalid
+    # and is not used, so that a bad reading does not reboot the device.
+    # The upper limit is well above the XCVR critical threshold (75 C). A
+    # module that really overheats crosses 75 C in an earlier poll before it
+    # reaches the upper limit.
+    XCVR_TEMP_VALID_MIN = -40
+    XCVR_TEMP_VALID_MAX = 100
+
     NUM_CHASSIS_THERMALS = Thermal.NUMBER_OF_THERMALS
     NUM_XCVR_THERMALS = PORT_END
     NUM_THERMALS = NUM_CHASSIS_THERMALS + NUM_XCVR_THERMALS
@@ -234,8 +243,10 @@ class ThermalInfo(ThermalPolicyInfoBase):
                 # If the sensor is in the low state and the value crosses the high threshold
                 if not self.hyst_state_list[idx] and isinstance(high, int) and value > high:
                     self.hyst_state_list[idx] = True
-                # If the sensor is in the high state and the value crosses below or equals the low threshold
-                elif self.hyst_state_list[idx] and isinstance(low, int) and value <= low:
+                # If the sensor is in the high state and the value falls below the low threshold.
+                # The HW thermal policy decreases the fan speed only when the
+                # temperature is lower than the low threshold, not equal to it.
+                elif self.hyst_state_list[idx] and isinstance(low, int) and value < low:
                     self.hyst_state_list[idx] = False
 
                 # Record the highest index crossed, which represents the cool level
@@ -272,11 +283,34 @@ class ThermalInfo(ThermalPolicyInfoBase):
         self._xcvr_crit_oh = False
         self._xcvr_crit_oh_data = []
 
+        # Highest temperature among the XCVR modules and the name of that module
+        self._xcvr_max_temp = None
+        self._xcvr_max_name = None
+
+        # XCVR module states, keyed by the port index in chassis.get_all_sfps():
+        # - _xcvr_last_valid: (last valid temperature, module name) of each
+        #   present module.
+        # - _xcvr_invalid_ports: module name of each module whose temperature
+        #   is out of the valid range.
+        # - _xcvr_held_ports: module name of each module that uses its last
+        #   valid temperature because its temperature cannot be read.
+        # The invalid and held states are used to log only when a module
+        # enters or leaves the state.
+        self._xcvr_last_valid = {}
+        self._xcvr_invalid_ports = {}
+        self._xcvr_held_ports = {}
+
         # Create a list of HysteresisMonitor classes, one per sensor, to track
         # the threshold state of each sensor.
         self.hyst_monitor_list = []
         for idx in self.TC_SENSOR_IDX_LIST:
             self.hyst_monitor_list.append(self.HysteresisMonitor(DEVICE_DATA['thresholds'][idx]))
+
+        # All the XCVR modules are handled as one sensor (xlsx Tsensor 5
+        # "All OSFP modules"), using the highest module temperature and the
+        # fixed thresholds in DEVICE_DATA['xcvr_thresholds'].
+        self._xcvr_thresholds = DEVICE_DATA['xcvr_thresholds']
+        self.xcvr_hyst_monitor = self.HysteresisMonitor(self._xcvr_thresholds)
 
     def collect(self, chassis):
         """
@@ -299,6 +333,7 @@ class ThermalInfo(ThermalPolicyInfoBase):
         # Collect all thermal class instances and temperature samples
         self._thermal_list = chassis.get_all_thermals()
         temp_list = [thermal.get_temperature() for thermal in self._thermal_list]
+        xcvr_max_temp, xcvr_max_name = self._collect_xcvr_max_temp(chassis)
 
         # Check whether the temperature values used for cooling level calculation have changed
         if self._temp_list is None:
@@ -307,46 +342,77 @@ class ThermalInfo(ThermalPolicyInfoBase):
             for idx in self.TC_SENSOR_IDX_LIST:
                 if self._temp_list[idx] != temp_list[idx]:
                     self._tc_temps_changed = True
+        if xcvr_max_temp != self._xcvr_max_temp:
+            self._tc_temps_changed = True
+        self._xcvr_max_temp = xcvr_max_temp
+        self._xcvr_max_name = xcvr_max_name
 
-        # Detect thermal faulty sensor based on invalid-sample condition
+        # Detect thermal faulty sensor based on invalid-sample condition.
+        # Check on every cycle, not only when a TC temperature changes, so that
+        # a sensor that stays unreadable stays faulty. Otherwise a fan status
+        # change runs update.cooling.level with the old cooling level and
+        # lowers the fans while the sensor is still unreadable.
+        self._faulty_sensors = []
+        for idx in self.TC_SENSOR_IDX_LIST:
+            if not isinstance(temp_list[idx], float):
+                self._faulty_sensor_invalid_detected = True
+                self._faulty_sensors.append(idx)
+
         if self._tc_temps_changed:
-            self._faulty_sensors = []
-            for idx in self.TC_SENSOR_IDX_LIST:
-                if not isinstance(temp_list[idx], float):
-                    self._faulty_sensor_invalid_detected = True
-                    self._faulty_sensors.append(idx)
-
-        if not self._faulty_sensor_invalid_detected and self._tc_temps_changed:
             try:
-                # Determine the maximum cooling level index among all HysteresisMonitor instances
+                # Determine the maximum cooling level index among all HysteresisMonitor instances.
+                # A faulty (unreadable) sensor keeps its previous hysteresis
+                # state and does not stop the update of the other sensors,
+                # so that an overheat on another sensor is still detected.
+                # The fans are set to 100% by the faulty sensor policy.
                 cool_lvl_idx = self.CoolingLevel.LEVEL_0.value
                 for idx, sensor_idx in enumerate(self.TC_SENSOR_IDX_LIST):
-                    cool_lvl_idx = max(cool_lvl_idx, self.hyst_monitor_list[idx].update(temp_list[sensor_idx]))
+                    if isinstance(temp_list[sensor_idx], float):
+                        self.hyst_monitor_list[idx].update(temp_list[sensor_idx])
+                    cool_lvl_idx = max(cool_lvl_idx, self.hyst_monitor_list[idx].get_cool_level())
+
+                # XCVR modules. Without any module temperature (no module, or
+                # modules without temperature monitoring such as DAC cables),
+                # the XCVR does not affect the cooling level, and its
+                # hysteresis state is cleared.
+                if self._xcvr_max_temp is None:
+                    self.xcvr_hyst_monitor = self.HysteresisMonitor(self._xcvr_thresholds)
+                else:
+                    cool_lvl_idx = max(cool_lvl_idx, self.xcvr_hyst_monitor.update(self._xcvr_max_temp))
 
                 # Log and save the cooling level index
                 if cool_lvl_idx != self._cool_lvl_idx:
                     logger.log_notice("Cooling level index has changed from {} to {}".format(
                         self._cool_lvl_idx, cool_lvl_idx))
                     self._cool_lvl_idx = cool_lvl_idx
-
-                # Detect thermal warning/critical overheat
-                for idx, sensor_idx in enumerate(self.TC_SENSOR_IDX_LIST):
-                    cool_level = self.hyst_monitor_list[idx].get_cool_level()
-                    if cool_level == self.CoolingLevel.LEVEL_5.value:
-                        thermal = self._thermal_list[sensor_idx]
-                        self._crit_oh_data.append((thermal.get_name(), temp_list[sensor_idx],
-                                                   thermal.get_high_critical_threshold()))
-                        self._crit_oh = True
-                    elif cool_level == self.CoolingLevel.LEVEL_4.value:
-                        thermal = self._thermal_list[sensor_idx]
-                        self._warn_oh_data.append((thermal.get_name(), temp_list[sensor_idx],
-                                                   thermal.get_high_threshold()))
-                        self._warn_oh = True
             except Exception as e:
                 logger.log_error("Failure in cooling level index calculation: {}".format(str(e)))
 
+        # Detect thermal warning/critical overheat from the hysteresis state
+        # of each sensor. Check on every cycle, not only when a TC temperature
+        # changes, so that the warning keeps being reported while a sensor
+        # stays above Tc, the same as the XCVR modules.
+        try:
+            for idx, sensor_idx in enumerate(self.TC_SENSOR_IDX_LIST):
+                cool_level = self.hyst_monitor_list[idx].get_cool_level()
+                if cool_level == self.CoolingLevel.LEVEL_5.value:
+                    thermal = self._thermal_list[sensor_idx]
+                    self._crit_oh_data.append((thermal.get_name(), temp_list[sensor_idx],
+                                               thermal.get_high_critical_threshold()))
+                    self._crit_oh = True
+                elif cool_level == self.CoolingLevel.LEVEL_4.value:
+                    thermal = self._thermal_list[sensor_idx]
+                    self._warn_oh_data.append((thermal.get_name(), temp_list[sensor_idx],
+                                               thermal.get_high_threshold()))
+                    self._warn_oh = True
+        except Exception as e:
+            logger.log_error("Failure in thermal overheat detection: {}".format(str(e)))
+
+        # Detect thermal faulty sensor based on average-value condition.
+        # Check on every cycle for the same reason as the invalid-sample check,
+        # so that an outlier that does not change stays faulty.
+        if not self._faulty_sensor_invalid_detected:
             try:
-                # Detect thermal faulty sensor based on average-value condition
                 avg_temp_list = [temp_list[idx] for idx in self.AVG_SENSOR_IDX_LIST]
                 avg_temp = round(sum(avg_temp_list) / len(avg_temp_list), 1)
                 self._faulty_sensors = []
@@ -360,63 +426,112 @@ class ThermalInfo(ThermalPolicyInfoBase):
 
         self._temp_list = temp_list
 
-        # Evaluate XCVR temperatures against their per-module EEPROM thresholds.
-        # Each module is evaluated in its own try/except so that a transient
-        # failure on one port does not prevent evaluation of the remaining ports.
-        # The outer try/except guards against chassis-level failures (e.g.
-        # get_all_sfps() raising) so the collect() method always completes.
-        #
-        # Fail-safe: if any evaluation fails, the previous overheat state is
-        # retained (OR'd in) so that a read failure on a module that was
-        # previously overheating is not misinterpreted as recovery.
-        prev_xcvr_warn = self._xcvr_warn_oh
-        prev_xcvr_warn_data = self._xcvr_warn_oh_data[:]
-        prev_xcvr_crit = self._xcvr_crit_oh
-        prev_xcvr_crit_data = self._xcvr_crit_oh_data[:]
+        # Detect XCVR warning/critical overheat from the hysteresis state of
+        # the XCVR modules, the same way as the chassis sensors.
         self._xcvr_warn_oh = False
         self._xcvr_warn_oh_data = []
         self._xcvr_crit_oh = False
         self._xcvr_crit_oh_data = []
-        xcvr_eval_failed = False
+        xcvr_cool_level = self.xcvr_hyst_monitor.get_cool_level()
+        if xcvr_cool_level == self.CoolingLevel.LEVEL_5.value:
+            self._xcvr_crit_oh = True
+            self._xcvr_crit_oh_data.append((self._xcvr_max_name, self._xcvr_max_temp,
+                                            get_pair_high_threshold(self._xcvr_thresholds, CRITICAL_TH_PAIR_IDX)))
+        elif xcvr_cool_level == self.CoolingLevel.LEVEL_4.value:
+            self._xcvr_warn_oh = True
+            self._xcvr_warn_oh_data.append((self._xcvr_max_name, self._xcvr_max_temp,
+                                            get_pair_high_threshold(self._xcvr_thresholds, WARNING_TH_PAIR_IDX)))
+
+    def _collect_xcvr_max_temp(self, chassis):
+        """
+        Retrieves the highest temperature among the present XCVR modules.
+        Each module is read in its own try/except, so that a failure on one
+        port does not stop reading the remaining ports.
+        A temperature out of the valid range (XCVR_TEMP_VALID_MIN ~
+        XCVR_TEMP_VALID_MAX) is invalid. The invalid state is cleared only
+        when a valid temperature is read or the module is removed, not when
+        the temperature cannot be read.
+        Fail-safe: if the temperature of a present module cannot be read
+        (no reading, invalid value or exception in any step), the last valid
+        temperature of that port is used, so that a read failure on the
+        hottest module is not taken as a temperature drop. The last valid
+        temperature is cleared when the module is removed. A presence read
+        failure is not taken as a removal. A module that never
+        has a valid temperature (for example, a DAC cable) is not used.
+        If the module list cannot be retrieved, the previous result is kept.
+        :param chassis: The chassis object
+        :return: A tuple of (temperature, module name). (None, None) if no
+                 module temperature is available.
+        """
         try:
-            for sfp in chassis.get_all_sfps():
-                try:
-                    if not sfp.get_presence():
-                        continue
-                    sfp_thermal = sfp.get_thermal(0)
-                    if sfp_thermal is None:
-                        continue
-                    temp = sfp_thermal.get_temperature()
-                    if not isinstance(temp, (int, float)):
-                        continue
-                    name = sfp_thermal.get_name()
-                    warn_th = sfp_thermal.get_high_threshold()
-                    crit_th = sfp_thermal.get_high_critical_threshold()
-                    if isinstance(crit_th, (int, float)) and temp > crit_th:
-                        self._xcvr_crit_oh = True
-                        self._xcvr_crit_oh_data.append((name, temp, crit_th))
-                    if isinstance(warn_th, (int, float)) and temp > warn_th:
-                        self._xcvr_warn_oh = True
-                        self._xcvr_warn_oh_data.append((name, temp, warn_th))
-                except Exception as e:
-                    xcvr_eval_failed = True
-                    logger.log_error("Failure in XCVR temperature evaluation: {}".format(str(e)))
+            sfp_list = chassis.get_all_sfps()
         except Exception as e:
-            xcvr_eval_failed = True
-            logger.log_error("Failure in XCVR temperature evaluation: {}".format(str(e)))
+            logger.log_error("Failure in XCVR temperature collection: {}".format(str(e)))
+            return self._xcvr_max_temp, self._xcvr_max_name
 
-        if xcvr_eval_failed:
-            self._xcvr_warn_oh = self._xcvr_warn_oh or prev_xcvr_warn
-            self._xcvr_crit_oh = self._xcvr_crit_oh or prev_xcvr_crit
-            if not self._xcvr_warn_oh_data and prev_xcvr_warn:
-                self._xcvr_warn_oh_data = prev_xcvr_warn_data
-            if not self._xcvr_crit_oh_data and prev_xcvr_crit:
-                self._xcvr_crit_oh_data = prev_xcvr_crit_data
+        max_temp = None
+        max_name = None
+        invalid_ports = {}
+        held_ports = {}
+        for port_idx, sfp in enumerate(sfp_list):
+            last = self._xcvr_last_valid.get(port_idx)
+            name = last[1] if last else "XCVR port {}".format(port_idx + 1)
+            temp = None
+            try:
+                # None means the presence cannot be read. It is not taken as a
+                # removal, and the last valid temperature is used below.
+                present = sfp.get_presence_status()
+                if present is False:
+                    self._xcvr_last_valid.pop(port_idx, None)
+                    continue
+                sfp_thermal = sfp.get_thermal(0) if present else None
+                if sfp_thermal is not None:
+                    name = sfp_thermal.get_name()
+                    temp = sfp_thermal.get_temperature()
+                    if isinstance(temp, bool) or not isinstance(temp, (int, float)):
+                        temp = None
+                    elif not self.XCVR_TEMP_VALID_MIN <= temp <= self.XCVR_TEMP_VALID_MAX:
+                        invalid_ports[port_idx] = name
+                        if port_idx not in self._xcvr_invalid_ports:
+                            logger.log_error("Invalid XCVR temperature on '{}': {}, valid range is {} ~ {}".format(
+                                name, temp, self.XCVR_TEMP_VALID_MIN, self.XCVR_TEMP_VALID_MAX))
+                        temp = None
+            except Exception as e:
+                temp = None
+                logger.log_error("Failure in XCVR temperature collection on '{}': {}".format(name, str(e)))
 
-        # Signal state change when XCVR overheat state transitions (onset or
-        # recovery) so the fan-speed-control policy can recalculate.
-        if self._xcvr_warn_oh != prev_xcvr_warn or self._xcvr_crit_oh != prev_xcvr_crit:
-            self._tc_temps_changed = True
+            # Keep the invalid state when the temperature was not read, since
+            # it is not known whether the temperature is in the valid range.
+            if temp is None and port_idx not in invalid_ports and port_idx in self._xcvr_invalid_ports:
+                invalid_ports[port_idx] = self._xcvr_invalid_ports[port_idx]
+
+            if temp is not None:
+                self._xcvr_last_valid[port_idx] = (temp, name)
+            elif last is not None:
+                temp = last[0]
+                held_ports[port_idx] = name
+                if port_idx not in self._xcvr_held_ports:
+                    logger.log_warning("XCVR temperature on '{}' cannot be read, using the last valid "
+                                       "temperature {}".format(name, temp))
+            else:
+                continue
+
+            if max_temp is None or temp > max_temp:
+                max_temp = temp
+                max_name = name
+
+        # Log once when a module leaves the invalid or held state (valid again
+        # or removed), instead of logging on every cycle.
+        for port_idx in sorted(set(self._xcvr_invalid_ports) - set(invalid_ports)):
+            logger.log_notice("XCVR temperature on '{}' is no longer out of the valid range".format(
+                self._xcvr_invalid_ports[port_idx]))
+        for port_idx in sorted(set(self._xcvr_held_ports) - set(held_ports)):
+            logger.log_notice("XCVR temperature on '{}' no longer uses the last valid temperature".format(
+                self._xcvr_held_ports[port_idx]))
+        self._xcvr_invalid_ports = invalid_ports
+        self._xcvr_held_ports = held_ports
+
+        return max_temp, max_name
 
     def get_critical_overheat_data(self):
         """
