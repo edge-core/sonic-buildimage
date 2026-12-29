@@ -49,10 +49,18 @@ class FanDrawer(FanDrawerBase):
         Indicate presence of the device.
         Returns:
             bool: True if it is presented.
+        Notes:
+            Reads the fan drawer presence from the fan CPLD (fanN_present,
+            N = fantrayindex + 1). Both fans in a drawer share this value.
+            Returns False if the value cannot be read.
         """
-        if FANS_PER_FANTRAY == len(self._fan_list):
-            return True
-        else:
+        filename = "{}{}{}".format(CPLD_I2C_PATH, self.fantrayindex + 1, '_present')
+        val = self._api_helper.read_txt_file(filename)
+        if val is None:
+            return False
+        try:
+            return int(val, 10) == 1
+        except ValueError:
             return False
 
     def get_model(self):
