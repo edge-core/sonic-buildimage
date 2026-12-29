@@ -308,13 +308,16 @@ class ThermalInfo(ThermalPolicyInfoBase):
                 if self._temp_list[idx] != temp_list[idx]:
                     self._tc_temps_changed = True
 
-        # Detect thermal faulty sensor based on invalid-sample condition
-        if self._tc_temps_changed:
-            self._faulty_sensors = []
-            for idx in self.TC_SENSOR_IDX_LIST:
-                if not isinstance(temp_list[idx], float):
-                    self._faulty_sensor_invalid_detected = True
-                    self._faulty_sensors.append(idx)
+        # Detect thermal faulty sensor based on invalid-sample condition.
+        # Check on every cycle, not only when a TC temperature changes, so that
+        # a sensor that stays unreadable stays faulty. Otherwise a fan status
+        # change runs update.cooling.level with the old cooling level and
+        # lowers the fans while the sensor is still unreadable.
+        self._faulty_sensors = []
+        for idx in self.TC_SENSOR_IDX_LIST:
+            if not isinstance(temp_list[idx], float):
+                self._faulty_sensor_invalid_detected = True
+                self._faulty_sensors.append(idx)
 
         if not self._faulty_sensor_invalid_detected and self._tc_temps_changed:
             try:
@@ -345,8 +348,11 @@ class ThermalInfo(ThermalPolicyInfoBase):
             except Exception as e:
                 logger.log_error("Failure in cooling level index calculation: {}".format(str(e)))
 
+        # Detect thermal faulty sensor based on average-value condition.
+        # Check on every cycle for the same reason as the invalid-sample check,
+        # so that an outlier that does not change stays faulty.
+        if not self._faulty_sensor_invalid_detected:
             try:
-                # Detect thermal faulty sensor based on average-value condition
                 avg_temp_list = [temp_list[idx] for idx in self.AVG_SENSOR_IDX_LIST]
                 avg_temp = round(sum(avg_temp_list) / len(avg_temp_list), 1)
                 self._faulty_sensors = []
