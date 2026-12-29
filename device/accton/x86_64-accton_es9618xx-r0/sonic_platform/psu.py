@@ -122,13 +122,17 @@ class Psu(PsuBase):
         Args:
             color: A string representing the color with which to set the PSU status LED
                    Note: The front panel PSU LED supports off, green and amber.
-                         Red is mapped to amber.
+                         Red is mapped to amber if the PSU is present, and to
+                         off if it is not.
         Returns:
             bool: True if status LED state is set successfully, False if not
         """
-        # Front panel PSU LED has no red; psud and thermalctld use red for faults
+        # Front panel PSU LED has no red; psud and thermalctld use red for faults.
+        # The HW spec defines amber for a PSU that is present but not powered on
+        # or faulty, and off for a PSU that is not present.
         if color == self.STATUS_LED_COLOR_RED:
-            color = self.STATUS_LED_COLOR_AMBER
+            color = self.STATUS_LED_COLOR_AMBER if self.get_presence() \
+                else self.STATUS_LED_COLOR_OFF
 
         mode = None
         for key, val in self.PSULED_MODES.items():
