@@ -229,21 +229,24 @@ class Fan(FanBase):
         Retrieves the configured speed of the fan.
         Returns:
             An integer, the percentage of full fan speed, in the range 0 (off)
-                 to 100 (full speed)
+                 to 100 (full speed), 0 if the fan is not present, or
+            None if the fan is present but the configured speed cannot be read
         Notes:
             This is a platform-specific function and does not belong to the base class.
             This function was created to check speed tolerances against the configured
             speed supported by the fan, rather than the requested target speed.
+            The configured speed is written by set_speed(). If it cannot be read
+            for a present fan, None is returned instead of 0, so that the speed
+            threshold check does not compare the fan speed against 0.
         """
-        speed = 0
         if self.is_psu_fan:
-            speed = 100
-        elif self.get_presence():
-            try:
-                speed = int(self._api_helper.read_txt_file(FAN_CONFIGURED_PERCENTAGE))
-            except:
-                pass
-        return int(speed)
+            return 100
+        if not self.get_presence():
+            return 0
+        try:
+            return int(self._api_helper.read_txt_file(FAN_CONFIGURED_PERCENTAGE))
+        except (TypeError, ValueError):
+            return None
 
     def get_speed_tolerance(self):
         """
@@ -297,7 +300,9 @@ class Fan(FanBase):
         hardware-supported fan speed for all other fans.
 
         Returns:
-            A boolean, True if fan speed is over the high threshold, False if not
+            A boolean, True if fan speed is over the high threshold, False if not.
+            For a present fan tray fan whose configured speed cannot be read,
+            False is returned, since is_under_speed() reports it as under speed.
         """
         speed = self.get_speed()
         tolerance = self.get_speed_tolerance()
@@ -305,6 +310,8 @@ class Fan(FanBase):
             target_speed = self.get_target_speed()
         else:
             target_speed = self._get_configured_speed()
+            if target_speed is None:
+                return False
 
         for param, value in (('speed', speed), ('target speed', target_speed), ('speed tolerance', tolerance)):
             if not isinstance(value, int):
