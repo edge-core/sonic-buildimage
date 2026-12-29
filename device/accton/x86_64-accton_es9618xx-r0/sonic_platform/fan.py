@@ -493,11 +493,16 @@ class Fan(FanBase):
             else:
                 return False
         else:
-            path = "{}{}{}".format(CPLD_I2C_PATH, self.fan_tray_index + 1, '_fault')
+            # The fan CPLD fault value (fanN_fault) is shared by both fans of a
+            # fan tray, so a stopped fan would also mark the other fan as
+            # faulty. Use the speed of this fan only: fan 0 is the front fan
+            # and fan 1 is the rear fan.
+            speed_rpm = '_front_speed_rpm' if self.fan_index == 0 else '_rear_speed_rpm'
+            path = "{}{}{}".format(CPLD_I2C_PATH, self.fan_tray_index + 1, speed_rpm)
             val = self._api_helper.read_txt_file(path)
-            if val is not None:
-                return int(val, 10) == 0
-            else:
+            try:
+                return int(val, 10) != 0
+            except (TypeError, ValueError):
                 return False
 
 
