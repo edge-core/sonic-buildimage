@@ -7,7 +7,6 @@
 
 import os
 import glob
-import time
 import threading
 
 try:
@@ -21,6 +20,22 @@ except ImportError as e:
 logger = Logger()
 # To enable messages of log_debug verbosity, uncomment the below line
 # logger.set_min_log_priority_debug()
+
+# Index of the threshold pair in DEVICE_DATA whose high value is the warning
+# threshold (Tc) and the critical threshold (Ts)
+WARNING_TH_PAIR_IDX = 3
+CRITICAL_TH_PAIR_IDX = 4
+
+
+def get_pair_high_threshold(thresholds, pair_idx):
+    """
+    Retrieves the high value of a "low:high" threshold pair.
+    :param thresholds: A list of threshold pairs in DEVICE_DATA
+    :param pair_idx: Index of the threshold pair
+    :return: A float number of the threshold in Celsius
+    """
+    return float(thresholds[pair_idx].split(':')[1])
+
 
 class Thermal(ThermalBase):
     """Platform-specific Thermal class"""
@@ -296,15 +311,11 @@ class Thermal(ThermalBase):
 
 
 class SfpThermal(ThermalBase):
-    THRESH_DELAY = 1 # 1 second
-
     def __init__(self, sfp):
         ThermalBase.__init__(self)
         self._sfp = sfp
         self._minimum = None
         self._maximum = None
-        self._cachedThreshInfo = None
-        self._cachedThreshInfoTime = 0
 
     def get_name(self):
         return "{} {}".format(self._sfp.sfp_type, self._sfp.get_id() + 1)
@@ -337,44 +348,27 @@ class SfpThermal(ThermalBase):
             self._maximum = value
         return value
 
-    def _get_threshold_info(self):
-        currTime = time.time()
-        if currTime - self._cachedThreshInfoTime > self.THRESH_DELAY:
-            self._cachedThreshInfoTime = currTime
-            self._cachedThreshInfo = self._sfp.get_transceiver_threshold_info()
-        return self._cachedThreshInfo
+    # Notes:
+    #   All the XCVR modules use the same fixed thresholds from the HW thermal
+    #   policy (xlsx Tsensor 5 "All OSFP modules") in
+    #   DEVICE_DATA['xcvr_thresholds']. The thresholds in the module EEPROM
+    #   (DOM) are not used.
 
     def get_low_threshold(self):
-        threshInfo = self._get_threshold_info()
-        if threshInfo:
-            lowThreshold = threshInfo.get("templowwarning")
-        if not threshInfo or lowThreshold == "N/A":
-            return None
-        return lowThreshold
+        # The HW thermal policy has no low threshold, shown as N/A
+        return None
 
     def get_low_critical_threshold(self):
-        threshInfo = self._get_threshold_info()
-        if threshInfo:
-            lowCritThreshold = threshInfo.get("templowalarm")
-        if not threshInfo or lowCritThreshold == "N/A":
-            return None
-        return lowCritThreshold
+        # The HW thermal policy has no low threshold, shown as N/A
+        return None
 
     def get_high_threshold(self):
-        threshInfo = self._get_threshold_info()
-        if threshInfo:
-            highThreshold = threshInfo.get("temphighwarning")
-        if not threshInfo or highThreshold == "N/A":
-            return None
-        return highThreshold
+        # Warning threshold (Tc)
+        return get_pair_high_threshold(DEVICE_DATA['xcvr_thresholds'], WARNING_TH_PAIR_IDX)
 
     def get_high_critical_threshold(self):
-        threshInfo = self._get_threshold_info()
-        if threshInfo:
-            highCritThreshold = threshInfo.get("temphighalarm")
-        if not threshInfo or highCritThreshold == "N/A":
-            return None
-        return highCritThreshold
+        # Critical threshold (Ts)
+        return get_pair_high_threshold(DEVICE_DATA['xcvr_thresholds'], CRITICAL_TH_PAIR_IDX)
 
     def get_minimum_recorded(self):
         self.get_temperature()
