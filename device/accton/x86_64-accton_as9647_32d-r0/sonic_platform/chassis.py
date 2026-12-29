@@ -36,6 +36,8 @@ SYSLED_MODES = {
     "3" : "STATUS_LED_COLOR_AMBER"
     }
 FAN_LED_FNODE = "/sys/class/leds/as9647_32d_led::fan/brightness"
+PSULED_FNODES = ["/sys/class/leds/as9647_32d_led::psu1/brightness",
+                 "/sys/class/leds/as9647_32d_led::psu2/brightness"]
 
 class Chassis(ChassisBase):
     """Platform-specific Chassis class"""
