@@ -42,6 +42,15 @@ class Tlv(eeprom_tlvinfo.TlvInfoDecoder):
         return _eeprom_info_dict
 
     def _load_eeprom(self):
+        # __load_eeprom() redirects sys.stdout to capture decode_eeprom()
+        # output, but some of its return paths skip restoring it.
+        original_stdout = sys.stdout
+        try:
+            return self.__load_eeprom()
+        finally:
+            sys.stdout = original_stdout
+
+    def __load_eeprom(self):
         original_stdout = sys.stdout
         sys.stdout = StringIO()
         try:
