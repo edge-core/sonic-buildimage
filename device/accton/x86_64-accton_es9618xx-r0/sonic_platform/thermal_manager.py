@@ -1,6 +1,9 @@
+import glob
+import os
+
 from sonic_platform_base.sonic_thermal_control.thermal_manager_base import ThermalManagerBase
 from .helper import APIHelper
-from sonic_platform.thermal import logger
+from .thermal import logger
 from .thermal_actions import *
 from .thermal_conditions import *
 from .thermal_infos import *
@@ -65,8 +68,18 @@ class ThermalManager(ThermalManagerBase):
             thresh_list = threshs_list[len(threshs_list) - 2].split(':')
             low_thresh = int(thresh_list[LOW_TH_IDX]) * 1000
             high_thresh = int(thresh_list[HIGH_TH_IDX]) * 1000
-            cls._api_helper.write_txt_file(thermal.hwmon_path + "temp1_max", high_thresh)
-            cls._api_helper.write_txt_file(thermal.hwmon_path + "temp1_max_hyst", low_thresh)
+            # hwmon_path ends in a "hwmon*/" glob, since the hwmon index is not
+            # stable. open() does not expand it, so resolve it before writing.
+            hwmon_dirs = glob.glob(thermal.hwmon_path)
+            if not hwmon_dirs:
+                logger.log_error("Failed to align sensors thresholds for {}: no hwmon device at {}".format(
+                    thermal.get_name(), thermal.hwmon_path))
+                continue
+            for attr, value in (("temp1_max", high_thresh), ("temp1_max_hyst", low_thresh)):
+                path = os.path.join(hwmon_dirs[0], attr)
+                if not cls._api_helper.write_txt_file(path, value):
+                    logger.log_error("Failed to align sensors thresholds for {}: cannot write {} to {}".format(
+                        thermal.get_name(), value, path))
 
         # Call the base implementation
         super().init_thermal_algorithm(chassis)
