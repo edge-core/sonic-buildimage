@@ -155,8 +155,7 @@ class ThermalWarningAction(ThermalAction):
 class ThermalCriticalAction(ThermalAction):
     """
     Action for handling thermal critical overheat.
-    Chassis critical: log + thermal shutdown (reboot).
-    XCVR critical: log per module (no reboot).
+    Chassis or XCVR critical: log + power cycle the device.
     Fan speed is forced to 100% by the fan.all.set_speed action in the policy.
     """
     def __init__(self):
@@ -186,23 +185,32 @@ class ThermalCriticalAction(ThermalAction):
     def execute(self, thermal_info_dict):
         """
         Perform thermal critical overheat logic.
-        For chassis sensors: log and reboot.
-        For XCVR sensors: log per module (no reboot).
+        For chassis and XCVR sensors: log and power cycle the device.
         :param thermal_info_dict: A dictionary stores all thermal information.
         :return:
         """
         thermal_info_obj = self.get_thermal_info(thermal_info_dict)
         if thermal_info_obj:
-            if thermal_info_obj.is_critical_overheat():
+            chassis_crit = thermal_info_obj.is_critical_overheat()
+            xcvr_crit = thermal_info_obj.is_xcvr_critical_overheat()
+
+            if chassis_crit:
                 for name, temp, threshold in thermal_info_obj.get_critical_overheat_data():
                     logger.log_error("Thermal critical overheat detected by '{}' sensor: temperature = {}, threshold = {}".
                                         format(name, temp, threshold))
+
+            if xcvr_crit:
+                for name, temp, threshold in thermal_info_obj.get_xcvr_critical_overheat_data():
+                    logger.log_error("XCVR critical overheat: '{}' temperature = {}, threshold = {}".format(
+                        name, temp, threshold))
+
+            # The XCVR modules (Tsensor 5) are handled the same as the other
+            # sensors: any sensor above Ts power cycles the device. (The HW
+            # thermal policy asks for a system shutdown; power cycle is used
+            # instead.)
+            if chassis_crit or xcvr_crit:
                 logger.log_error("Thermal critical overheat detected. Rebooting the device.")
                 self.reboot_device()
-
-            for name, temp, threshold in thermal_info_obj.get_xcvr_critical_overheat_data():
-                logger.log_error("XCVR critical overheat: '{}' temperature = {}, threshold = {}".format(
-                    name, temp, threshold))
 
 @thermal_json_object('update.cooling.level')
 class ThermalCoolLevelUpdateAction(ThermalAction, FanAction):
