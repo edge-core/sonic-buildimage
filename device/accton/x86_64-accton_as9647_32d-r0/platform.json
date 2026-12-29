@@ -1,6 +1,10 @@
 {
     "chassis": {
       "name": "Accton-AS9647-32D-Q32x400G",
+      "status_led": {
+          "controllable": true,
+          "colors": ["STATUS_LED_COLOR_GREEN", "STATUS_LED_COLOR_GREEN_BLINK", "STATUS_LED_COLOR_AMBER"]
+      },
       "components": [
           {
               "name": "BIOS"
