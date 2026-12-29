@@ -69,15 +69,22 @@ class ThermalManager(ThermalManagerBase):
     @classmethod
     def run_policy(cls, chassis):
         """
-        Collect thermal information, run each policy, if one policy matches, execute the policy's action.
+        Kick the fan watchdog, run the thermal policies, then update the
+        front panel fan LED.
         :param chassis: The chassis object.
         :return:
         """
         if cls.fan_watchdog:
             cls.fan_watchdog.arm(WD_TIMEOUT)
 
-        # Call the base implementation
-        super().run_policy(chassis)
+        try:
+            super().run_policy(chassis)
+        finally:
+            # thermalctld calls Fan.set_status_led() only when a fan state
+            # changes. Update the front panel fan LED on every run as well,
+            # even if a thermal policy raises an exception, so that it always
+            # follows the current fan state.
+            chassis.update_fan_status_led()
 
     @classmethod
     def deinitialize(cls):
@@ -93,4 +100,5 @@ class ThermalManager(ThermalManagerBase):
         if cls.fan_watchdog:
             cls.fan_watchdog.disarm()
 
-        cls._api_helper.write_txt_file(FAN_LED_MODE, 1) # Enable LED debug mode
+        # Keep the fan CPLD LED in normal mode, so that the fan drawer LEDs
+        # keep following the hardware state after thermalctld stops.
