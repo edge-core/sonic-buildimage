@@ -111,4 +111,7 @@ class Tlv(eeprom_tlvinfo.TlvInfoDecoder):
         return self._eeprom.get('0x27', "Undefined.")
 
     def get_pn(self):
-        return self._eeprom.get('0x22', "Undefined.")  
+        return self._eeprom.get('0x22', "Undefined.")
+
+    def get_model(self):
+        return self._eeprom.get('0x21', "Undefined.")
