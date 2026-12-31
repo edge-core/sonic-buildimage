@@ -34,8 +34,7 @@
                 {
                     "name": "PSU 1 fan 0",
                     "status_led": {
-                        "controllable": true,
-                        "colors": ["off", "green", "amber"]
+                        "available": false
                     },
                     "speed": {
                         "controllable": false
@@ -55,8 +54,7 @@
                 {
                     "name": "PSU 2 fan 0",
                     "status_led": {
-                        "controllable": true,
-                        "colors": ["off", "green", "amber"]
+                        "available": false
                     },
                     "speed": {
                         "controllable": false
@@ -75,8 +73,8 @@
                   "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
           },
           {
@@ -88,8 +86,8 @@
                   "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
           },
           {
@@ -101,8 +99,8 @@
                   "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
           },
           {
@@ -114,8 +112,8 @@
                   "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
           },
           {
@@ -127,8 +125,8 @@
                   "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
           },
           {
@@ -140,8 +138,8 @@
                   "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
           },
           {
@@ -153,8 +151,8 @@
                   "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
           },
           {
@@ -166,8 +164,8 @@
                   "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
           },
           {
@@ -179,8 +177,8 @@
                   "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
           },
           {
@@ -192,8 +190,8 @@
                   "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
           },
           {
@@ -205,8 +203,8 @@
                   "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
           },
           {
@@ -218,8 +216,8 @@
                   "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
           }
       ],
@@ -286,8 +284,8 @@
                 "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
             },
             {
@@ -299,13 +297,13 @@
                 "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
             }
           ],
           "status_led": {
-            "controllable": true,
+            "controllable": false,
             "colors": ["off", "green", "red"]
           }
         },
@@ -321,8 +319,8 @@
                 "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
             },
             {
@@ -334,13 +332,13 @@
                 "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
             }
           ],
           "status_led": {
-            "controllable": true,
+            "controllable": false,
             "colors": ["off", "green", "red"]
           }
         },
@@ -356,8 +354,8 @@
                 "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
             },
             {
@@ -369,13 +367,13 @@
                 "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
             }
           ],
           "status_led": {
-            "controllable": true,
+            "controllable": false,
             "colors": ["off", "green", "red"]
           }
         },
@@ -391,8 +389,8 @@
                 "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
             },
             {
@@ -404,13 +402,13 @@
                 "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
             }
           ],
           "status_led": {
-            "controllable": true,
+            "controllable": false,
             "colors": ["off", "green", "red"]
           }
         },
@@ -426,8 +424,8 @@
                 "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
             },
             {
@@ -439,13 +437,13 @@
                 "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
             }
           ],
           "status_led": {
-            "controllable": true,
+            "controllable": false,
             "colors": ["off", "green", "red"]
           }
         },
@@ -461,8 +459,8 @@
                 "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
             },
             {
@@ -474,13 +472,13 @@
                 "maximum": 100
               },
               "status_led": {
-                "controllable": true,
-                "colors": ["off", "green", "red"]
+                "controllable": false,
+                "colors": ["green", "red"]
               }
             }
           ],
           "status_led": {
-            "controllable": true,
+            "controllable": false,
             "colors": ["off", "green", "red"]
           }
         }
