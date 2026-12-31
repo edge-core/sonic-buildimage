@@ -1,6 +1,6 @@
 {
     "chassis": {
-      "name": "Accton-ES9618XX-O16x400G",
+      "name": "APS800-16O",
       "status_led": {
           "controllable": true,
           "colors": ["STATUS_LED_COLOR_GREEN", "STATUS_LED_COLOR_GREEN_BLINK", "STATUS_LED_COLOR_AMBER"]
