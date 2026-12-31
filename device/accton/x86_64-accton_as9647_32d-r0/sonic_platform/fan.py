@@ -23,9 +23,7 @@ TRAY_REAR_FAN_MAX_RPM = 28000
 # accommodate possible fan series–related speed variations.
 TRAY_FANSPEED_TOLERANCE = 20
 
-FP_FAN_LED_FILE = "/sys/class/leds/as9647_32d_led::fan/brightness"
 CPLD_I2C_PATH = "/sys/bus/i2c/devices/10-0066/fan"
-FAN_LED_MODE = CPLD_I2C_PATH + "_led_mode"
 FAN_PERCENTAGE = CPLD_I2C_PATH + "_duty_cycle_percentage"
 FAN_REQUESTED_PERCENTAGE = "/var/run/fan_requested_rpm_percentage"
 FAN_CONFIGURED_PERCENTAGE = "/var/run/fan_configured_rpm_percentage"
@@ -52,9 +50,6 @@ PSU_CPLD_I2C_MAPPING = {
     },
 }
 
-LED_DEBUG_MODE_OFF = "0"
-LED_DEBUG_MODE_ON = "1"
-
 # Format: PWM DC Percentage, # PWM Code
 FAN_PWM_CODE_SPEED_LIST = [
     0.0,    # 0
@@ -79,20 +74,10 @@ class Fan(FanBase):
     """Platform-specific Fan class"""
 
     def __init__(self, fan_tray_index, fan_index=0, is_psu_fan=False, psu_index=0):
-        # Front panel fan LED
-        self.SYSFANLED_MODES = {
-            "0" : self.STATUS_LED_COLOR_OFF,
-            "1" : self.STATUS_LED_COLOR_GREEN,
-            "3" : self.STATUS_LED_COLOR_AMBER
-        }
-        # Fan drawer status LED
-        self.FANLED_MODES = {
-            "3" : self.STATUS_LED_COLOR_OFF,
-            "2" : self.STATUS_LED_COLOR_GREEN,
-            "1" : self.STATUS_LED_COLOR_RED
-        }
-
         self._api_helper=APIHelper()
+        # The chassis that owns this fan. Chassis sets it for fan tray fans,
+        # so that the front panel fan LED update can use it.
+        self._chassis = None
         self.fan_index = fan_index
         self.fan_tray_index = fan_tray_index
         self.is_psu_fan = is_psu_fan
@@ -229,21 +214,24 @@ class Fan(FanBase):
         Retrieves the configured speed of the fan.
         Returns:
             An integer, the percentage of full fan speed, in the range 0 (off)
-                 to 100 (full speed)
+                 to 100 (full speed), 0 if the fan is not present, or
+            None if the fan is present but the configured speed cannot be read
         Notes:
             This is a platform-specific function and does not belong to the base class.
             This function was created to check speed tolerances against the configured
             speed supported by the fan, rather than the requested target speed.
+            The configured speed is written by set_speed(). If it cannot be read
+            for a present fan, None is returned instead of 0, so that the speed
+            threshold check does not compare the fan speed against 0.
         """
-        speed = 0
         if self.is_psu_fan:
-            speed = 100
-        elif self.get_presence():
-            try:
-                speed = int(self._api_helper.read_txt_file(FAN_CONFIGURED_PERCENTAGE))
-            except:
-                pass
-        return int(speed)
+            return 100
+        if not self.get_presence():
+            return 0
+        try:
+            return int(self._api_helper.read_txt_file(FAN_CONFIGURED_PERCENTAGE))
+        except (TypeError, ValueError):
+            return None
 
     def get_speed_tolerance(self):
         """
@@ -297,7 +285,9 @@ class Fan(FanBase):
         hardware-supported fan speed for all other fans.
 
         Returns:
-            A boolean, True if fan speed is over the high threshold, False if not
+            A boolean, True if fan speed is over the high threshold, False if not.
+            For a present fan tray fan whose configured speed cannot be read,
+            False is returned, since is_under_speed() reports it as under speed.
         """
         speed = self.get_speed()
         tolerance = self.get_speed_tolerance()
@@ -305,6 +295,8 @@ class Fan(FanBase):
             target_speed = self.get_target_speed()
         else:
             target_speed = self._get_configured_speed()
+            if target_speed is None:
+                return False
 
         for param, value in (('speed', speed), ('target speed', target_speed), ('speed tolerance', tolerance)):
             if not isinstance(value, int):
@@ -383,44 +375,35 @@ class Fan(FanBase):
         Returns:
             bool: True if status LED state is set successfully, False if not
         Notes:
-            The following notes are applicable only to fans that are not related to the PSU.
-            This function handle the fan drawer LED status, not the fan LED status.
-            This fan drawer LED status is managed by default in auto mode via the fan CPLD.
-            It can be controlled by software only when the `fan drawer LED mode` is set to
-            debug mode.
-            This function also manages the front panel fan LED status based on the status of
-            all fan drawer LEDs.
+            Setting the status LED of a PSU fan is not supported, since the
+            hardware has no status LED dedicated to a PSU fan.
+            Setting the status LED of a fan tray fan is not supported either.
+            A fan has no LED of its own, and the fan drawer LEDs are controlled
+            by the fan CPLD, so this function does not write them.
+            For a fan tray fan, thermalctld calls this function when the fan
+            state changes, so this function still updates the front panel fan
+            LED, see Chassis.update_fan_status_led().
         """
         if not self.is_psu_fan:
-            sts1 = False
+            try:
+                chassis = self._chassis
+                if chassis is None:
+                    # This fan was not created by a Chassis.
+                    chassis = platform.Platform().get_chassis()
+                chassis.update_fan_status_led()
+            except Exception as e:
+                logger.log_error(
+                    'Failed to update the front panel fan LED: {}'.format(repr(e)))
 
-            # This code is executed when the `fan drawer LED mode` is set to debug mode.
-            led_mode = self._api_helper.read_txt_file(FAN_LED_MODE)
-            if led_mode == LED_DEBUG_MODE_ON:
-                filename = "{}{}{}".format(CPLD_I2C_PATH, self.fan_tray_index + 1, '_led')
-                for key, val in self.FANLED_MODES.items():
-                    if val == color:
-                        sts1 = self._api_helper.write_txt_file(filename, key)
-            else:
-                sts1 = True
-
-            # Set the front panel fan LED based on the status of all fan drawer LEDs
-            fp_led_color = 'green'
-            fans = platform.Platform().get_chassis().get_all_fans()
-            for fan in fans:
-                if fan.get_status_led() == 'red':
-                    # Force `amber` instead of `red` since there is no option for 'red' in hardware
-                    fp_led_color = 'amber'
-            sts2 = self.set_front_panel_status_led(fp_led_color)
-
-            return sts1 and sts2
+            return False
         else:
-            if self.get_presence():
-                platform_chassis = platform.Platform().get_chassis()
-                psu = platform_chassis.get_psu(self.psu_index)
-                return psu.set_status_led(color)
-            else:
-                return False
+            # Not supported. There is no status LED dedicated to a PSU fan.
+            # The only PSU related LEDs on the front panel are PSU1/PSU2,
+            # which indicate the PSU state (green: operating normally,
+            # amber: present but not powered on or faulty, off: not
+            # present) and are owned by psud. A fan level API must not
+            # overwrite them.
+            return False
 
     def get_status_led(self):
         """
@@ -428,39 +411,46 @@ class Fan(FanBase):
         Args:
             No
         Returns:
-            string: representing the color with which is the status of
-                   fan modules
+            string: representing the color of the fan status LED, or None
+                   for a PSU fan or a fan that is not present
         Notes:
-            The following notes are applicable only to fans that are not related to the PSU.
-            This function read the fan drawer LED status, not the fan LED status.
-            This fan drawer LED status is managed by default in auto mode via the fan CPLD.
-            It can be controlled by software only when the `fan drawer LED mode` is set to
-            debug mode.
-            This fanction implements the fan drawer LED status to ensure the correct hardware
-            LED indication is displayed via the `show platform fan` command.
+            Getting the status LED of a PSU fan is not supported, since the
+            hardware has no status LED dedicated to a PSU fan.
+            A fan tray fan has no physical LED either. The physical LED
+            belongs to the fan drawer, see FanDrawer.get_status_led().
+            This function reports a virtual LED for each fan tray fan, so that
+            `show platform fan` shows the state of each fan:
+            * None (N/A) if the fan is not present.
+            * red if the fan is faulty, under speed or over speed. A fan whose
+              configured speed cannot be read is reported as under speed.
+            * green otherwise.
         """
         if not self.is_psu_fan:
-            filename = "{}{}{}".format(CPLD_I2C_PATH, self.fan_tray_index + 1, '_led')
-            key = self._api_helper.read_txt_file(filename)
-            return self.FANLED_MODES.get(key, 'N/A')
+            if not self.get_presence():
+                return None
+            return self.STATUS_LED_COLOR_RED if self.is_faulty() else self.STATUS_LED_COLOR_GREEN
         else:
-            platform_chassis = platform.Platform().get_chassis()
-            psu = platform_chassis.get_psu(self.psu_index)
-            return psu.get_status_led()
+            # Not supported, see set_status_led() above. There is no status
+            # LED dedicated to a PSU fan, so report no value instead of the
+            # PSU LED color. psud and thermalctld turn None into "N/A".
+            return None
 
-    def set_front_panel_status_led(self, color):
+    def is_faulty(self):
         """
-        Sets the state of the front panel fan status LED
-        Args:
-            color: A string representing the color with which to set the
-                   fan drawer status LED
+        Checks whether a present fan tray fan is faulty
         Returns:
-            bool: True if status LED state is set successfully, False if not
+            bool: True if the fan is faulty, under speed or over speed, False if not
+        Notes:
+            This is a platform-specific function and does not belong to the
+            base class. Chassis uses it to update the front panel fan LED.
         """
-        for key, val in self.SYSFANLED_MODES.items():
-            if val == color:
-                return self._api_helper.write_txt_file(FP_FAN_LED_FILE, key)
-        return False
+        try:
+            return (not self.get_status() or
+                    self.is_under_speed() or
+                    self.is_over_speed())
+        except Exception as e:
+            logger.log_error('Failed to check the state of {}: {}'.format(self.get_name(), repr(e)))
+            return True
 
     def get_presence(self):
         """
@@ -493,11 +483,16 @@ class Fan(FanBase):
             else:
                 return False
         else:
-            path = "{}{}{}".format(CPLD_I2C_PATH, self.fan_tray_index + 1, '_fault')
+            # The fan CPLD fault value (fanN_fault) is shared by both fans of a
+            # fan tray, so a stopped fan would also mark the other fan as
+            # faulty. Use the speed of this fan only: fan 0 is the front fan
+            # and fan 1 is the rear fan.
+            speed_rpm = '_front_speed_rpm' if self.fan_index == 0 else '_rear_speed_rpm'
+            path = "{}{}{}".format(CPLD_I2C_PATH, self.fan_tray_index + 1, speed_rpm)
             val = self._api_helper.read_txt_file(path)
-            if val is not None:
-                return int(val, 10) == 0
-            else:
+            try:
+                return int(val, 10) != 0
+            except (TypeError, ValueError):
                 return False
 
 

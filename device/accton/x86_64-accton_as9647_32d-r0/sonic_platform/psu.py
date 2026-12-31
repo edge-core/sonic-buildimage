@@ -11,14 +11,12 @@ import os.path
 try:
     from sonic_platform_base.psu_base import PsuBase
     from .helper import APIHelper
+    from .chassis import PSULED_FNODES
 except ImportError as e:
     raise ImportError(str(e) + "- required module not found")
 
 
 I2C_PATH ="/sys/bus/i2c/devices/{0}-00{1}/"
-
-PSULED_FNODES= ["/sys/class/leds/as9647_32d_led::psu1/brightness",
-                "/sys/class/leds/as9647_32d_led::psu2/brightness"]
 
 PSU_NAME_LIST = ["PSU-1", "PSU-2"]
 PSU_NUM_FAN = [1, 1]
@@ -51,11 +49,11 @@ class Psu(PsuBase):
         PsuBase.__init__(self)
         self.index = psu_index
         self._api_helper = APIHelper()
-        
+
         self.i2c_num = PSU_HWMON_I2C_MAPPING[self.index]["num"]
         self.i2c_addr = PSU_HWMON_I2C_MAPPING[self.index]["addr"]
         self.hwmon_path = I2C_PATH.format(self.i2c_num, self.i2c_addr)
-        
+
         self.i2c_num = PSU_CPLD_I2C_MAPPING[self.index]["num"]
         self.i2c_addr = PSU_CPLD_I2C_MAPPING[self.index]["addr"]
         self.cpld_path = I2C_PATH.format(self.i2c_num, self.i2c_addr)
@@ -82,7 +80,7 @@ class Psu(PsuBase):
         """
         if self.get_status() == 0:
             return None
-        vout_path = "{}{}".format(self.hwmon_path, 'psu_v_out')        
+        vout_path = "{}{}".format(self.hwmon_path, 'psu_v_out')
         vout_val=self._api_helper.read_txt_file(vout_path)
         return float(vout_val)/ 1000
 
@@ -94,7 +92,7 @@ class Psu(PsuBase):
         """
         if self.get_status() == 0:
             return None
-        iout_path = "{}{}".format(self.hwmon_path, 'psu_i_out')        
+        iout_path = "{}{}".format(self.hwmon_path, 'psu_i_out')
         val=self._api_helper.read_txt_file(iout_path)
         if val is not None:
             return float(val)/1000
@@ -109,7 +107,7 @@ class Psu(PsuBase):
         """
         if self.get_status() == 0:
             return None
-        pout_path = "{}{}".format(self.hwmon_path, 'psu_p_out')        
+        pout_path = "{}{}".format(self.hwmon_path, 'psu_p_out')
         val=self._api_helper.read_txt_file(pout_path)
         if val is not None:
             return float(val)/1000
@@ -122,13 +120,17 @@ class Psu(PsuBase):
         Args:
             color: A string representing the color with which to set the PSU status LED
                    Note: The front panel PSU LED supports off, green and amber.
-                         Red is mapped to amber.
+                         Red is mapped to amber if the PSU is present, and to
+                         off if it is not.
         Returns:
             bool: True if status LED state is set successfully, False if not
         """
-        # Front panel PSU LED has no red; psud and thermalctld use red for faults
+        # Front panel PSU LED has no red; psud and thermalctld use red for faults.
+        # The HW spec defines amber for a PSU that is present but not powered on
+        # or faulty, and off for a PSU that is not present.
         if color == self.STATUS_LED_COLOR_RED:
-            color = self.STATUS_LED_COLOR_AMBER
+            color = self.STATUS_LED_COLOR_AMBER if self.get_presence() \
+                else self.STATUS_LED_COLOR_OFF
 
         mode = None
         for key, val in self.PSULED_MODES.items():
@@ -203,7 +205,7 @@ class Psu(PsuBase):
         Retrieves the presence of the PSU
         Returns:
             bool: True if PSU is present, False if not
-        """        
+        """
         presence_path="{}{}".format(self.cpld_path, 'psu_present')
         val=self._api_helper.read_txt_file(presence_path)
         if val is not None:

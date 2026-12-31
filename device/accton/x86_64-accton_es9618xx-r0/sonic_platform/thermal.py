@@ -115,7 +115,7 @@ class Thermal(ThermalBase):
 
         if Thermal._db_thermals is None:
             with Thermal._db_lock:
-               if Thermal._db_thermals is None:
+                if Thermal._db_thermals is None:
                     try:
                         from swsscommon.swsscommon import SonicV2Connector
                         db = SonicV2Connector()
