@@ -115,7 +115,7 @@ class Chassis(ChassisBase):
             string: The name of the device
         """
 
-        return self._api_helper.hwsku
+        return self._eeprom.get_model()
 
     def get_presence(self):
         """
