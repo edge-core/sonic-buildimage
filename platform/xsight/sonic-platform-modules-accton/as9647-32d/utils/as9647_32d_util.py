@@ -501,6 +501,18 @@ def set_i2c_bus_indexing_order():
 def do_install():
     print('Checking system....')
 
+    # Initialize the ETH0 (management port) LED before installing.
+    # eth0_ledinit.py resides in the same directory as this script
+    # (both installed under /usr/local/bin/).
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    led_init_script = os.path.join(script_dir, 'eth0_ledinit.py')
+    print('Eth0 management port LED....')
+    (status, output) = run_command(f'{sys.executable} {led_init_script}')
+    if status != 0:
+        print(f'ETH0 LED init failed: exit={status}')
+        for line in output.splitlines():
+            print(f'    {line}')
+
     if not set_i2c_bus_indexing_order():
         sys.exit(1)
 
