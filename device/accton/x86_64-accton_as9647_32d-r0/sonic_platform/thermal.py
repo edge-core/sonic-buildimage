@@ -116,7 +116,7 @@ class Thermal(ThermalBase):
 
         if Thermal._db_thermals is None:
             with Thermal._db_lock:
-               if Thermal._db_thermals is None:
+                if Thermal._db_thermals is None:
                     try:
                         from swsscommon.swsscommon import SonicV2Connector
                         db = SonicV2Connector()
@@ -132,7 +132,15 @@ class Thermal(ThermalBase):
             except Exception as e:
                 logger.log_error("Failed to get ASIC temperature from DB: {}".format(e))
 
-        return self.__get_round_temp(temp, 1)
+        # orchagent seeds every ASIC_TEMPERATURE_INFO field with a placeholder
+        # 0 (SwitchOrch::initSensorsTable()) before its first sensor poll, and
+        # again when it restarts. Report it as N/A instead of 0 C, so it is not
+        # recorded as the minimum and not taken as a cold ASIC by the thermal
+        # policy. A genuine 0 C ASIC reading is not expected on this platform.
+        round_temp = self.__get_round_temp(temp, 1)
+        if round_temp == 0:
+            return None
+        return round_temp
 
     def __get_cpu_temp(self):
         temp_file_path = "/sys/class/hwmon/hwmon2/temp1_input"
