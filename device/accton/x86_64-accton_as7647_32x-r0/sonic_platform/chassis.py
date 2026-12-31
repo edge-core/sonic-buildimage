@@ -35,9 +35,21 @@ SYSLED_MODES = {
     "2" : "STATUS_LED_COLOR_GREEN_BLINK",
     "3" : "STATUS_LED_COLOR_AMBER"
     }
+FAN_LED_FNODE = "/sys/class/leds/as7647_32x_led::fan/brightness"
+PSULED_FNODES = ["/sys/class/leds/as7647_32x_led::psu1/brightness",
+                 "/sys/class/leds/as7647_32x_led::psu2/brightness"]
 
 class Chassis(ChassisBase):
     """Platform-specific Chassis class"""
+
+    # Front panel fan LED. Unlike SYSLED_MODES above, which maps to the
+    # STATUS_LED_COLOR_* constant names that healthd passes in, this maps to
+    # the constant values, as used by the platform API.
+    FAN_LED_MODES = {
+        "0" : ChassisBase.STATUS_LED_COLOR_OFF,
+        "1" : ChassisBase.STATUS_LED_COLOR_GREEN,
+        "3" : ChassisBase.STATUS_LED_COLOR_AMBER
+    }
 
     def __init__(self):
         ChassisBase.__init__(self)
@@ -66,6 +78,8 @@ class Chassis(ChassisBase):
         from sonic_platform.fan_drawer import FanDrawer
         for fant_index in range(NUM_FAN_TRAY):
             fandrawer = FanDrawer(fant_index)
+            for fan in fandrawer._fan_list:
+                fan._chassis = self
             self._fan_drawer_list.append(fandrawer)
             self._fan_list.extend(fandrawer._fan_list)
 
@@ -315,6 +329,53 @@ class Chassis(ChassisBase):
             return False
         else:
             return self._api_helper.write_txt_file(SYSLED_FNODE, mode)
+
+    def update_fan_status_led(self):
+        """
+        Updates the front panel fan LED based on the state of all fan tray fans.
+        Failures are logged and not raised.
+        Notes:
+            This is a platform-specific function and does not belong to the
+            base class.
+            The front panel fan LED shows the overall state of all fans:
+            * off if any fan is not present.
+            * amber if all fans are present and any fan is faulty, under speed
+              or over speed.
+            * green otherwise.
+        """
+        try:
+            color = self.STATUS_LED_COLOR_GREEN
+            for fan in self.get_all_fans():
+                if fan.is_psu_fan:
+                    continue
+                if not fan.get_presence():
+                    color = self.STATUS_LED_COLOR_OFF
+                    break
+                if fan.is_faulty():
+                    color = self.STATUS_LED_COLOR_AMBER
+
+            if not self.set_fan_status_led(color):
+                logger.log_error('Failed to update the front panel fan LED')
+        except Exception as e:
+            logger.log_error(
+                'Failed to update the front panel fan LED: {}'.format(repr(e)))
+
+    def set_fan_status_led(self, color):
+        """
+        Sets the state of the front panel fan LED
+        Args:
+            color: A string representing the color with which to set the
+                   front panel fan LED
+        Returns:
+            bool: True if the LED state is set successfully, False if not
+        Notes:
+            This is a platform-specific function and does not belong to the
+            base class.
+        """
+        for key, val in self.FAN_LED_MODES.items():
+            if val == color:
+                return self._api_helper.write_txt_file(FAN_LED_FNODE, key)
+        return False
 
     def initizalize_system_led(self):
         return True
